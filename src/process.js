@@ -65,20 +65,53 @@ export function buildPlay(col) {
   const posters = AREAS.map(([z]) => { const m = $('img', '', null, scr); m.src = url(`clips/walk_${z.toLowerCase()}.jpg`); m.alt = ''; return m; });
   const peek = (i) => posters.forEach((m, q) => m.classList.toggle('on', q === i)); peek(3);
   const btn = id ? $('button', 'bigplay', 'Play the full level', scr) : $('div', 'fsoon', 'Full video coming soon', scr);
-  let frame = null, cur = -1;
+  let frame = null, live = false, ready = false, state = -1, want = null, cur = -1, timers = [], hold = 0;
   const bar = $('div', 'fbar', null, box), list = $('div', 'flist', null, box);
   const end = (i) => P.at[i + 1] ?? P.total, segs = [], items = [];
   const mark = (i) => { cur = i; [segs, items].forEach((a) => a.forEach((e, q) => e.classList.toggle('on', q === i))); };
-  const hover = (i) => { [segs, items].forEach((a) => a.forEach((e, q) => e.classList.toggle('hv', q === i))); if (!frame) peek(i < 0 ? 3 : i); };
+  const hover = (i) => { [segs, items].forEach((a) => a.forEach((e, q) => e.classList.toggle('hv', q === i))); if (!live && want == null) peek(i < 0 ? 3 : i); };
+  // The YouTube player is prepared in the background and only told where to play; the poster stays until the picture really moves.
+  // (For a first-time visitor YouTube holds back everything past the first ~30 s until a check of about 2.5 s is done: a black box if the player is only loaded on the click.)
+  const send = (m) => frame.contentWindow && frame.contentWindow.postMessage(JSON.stringify({ id: 1, channel: 'widget', ...m }), 'https://www.youtube.com');
+  const cmd = (func, ...args) => send({ event: 'command', func, args });
+  function prepare() {
+    if (frame || !id) return;
+    frame = $('iframe', '', null, scr); frame.title = 'Full playthrough'; frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; frame.tabIndex = -1;
+    frame.src = `https://www.youtube.com/embed/${id}?rel=0&playsinline=1&enablejsapi=1${/^http/.test(location.origin) ? '&origin=' + encodeURIComponent(location.origin) : ''}`;
+    let n = 0; const hi = setInterval(() => { if (ready || ++n > 240) clearInterval(hi); else send({ event: 'listening' }); }, 250);
+  }
+  const start = () => { cmd('seekTo', want, true); cmd('playVideo'); };
+  const show = () => { frame.classList.add('live'); frame.tabIndex = 0; };
+  const wait = () => { btn.className = 'bigplay wait'; btn.textContent = 'Loading the video'; btn.onclick = null; };
+  function stuck() { // never leave a dead black box: show YouTube's own player if there is one, and a way out
+    if (live) return;
+    if (ready) show();
+    btn.className = 'bigplay' + (ready ? ' low' : ''); btn.textContent = 'Open on YouTube';
+    btn.onclick = () => window.open(`https://youtu.be/${id}?t=${Math.floor(want)}`, '_blank', 'noopener');
+  }
   function play(t, i) {
     if (!id) return;
-    if (!frame) { frame = $('iframe', '', null, scr); frame.title = 'Full playthrough'; frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; btn.remove(); frame.onload = () => frame.contentWindow.postMessage('{"event":"listening","id":1}', '*'); }
-    frame.src = `https://www.youtube.com/embed/${id}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&start=${Math.floor(t)}`; mark(i);
+    prepare(); mark(i); want = t; hold = Date.now() + 4000; timers.forEach(clearTimeout); timers = [];
+    if (ready) start();
+    if (live) return;
+    peek(i); wait();
+    timers = [setTimeout(stuck, matchMedia('(pointer:coarse)').matches ? 3500 : 9000)]; // phones may insist on a tap inside the player
   }
-  addEventListener('message', (e) => { // the player reports its time, so the chapter follows the video
+  addEventListener('message', (e) => { // the player reports its state and time: first real picture, then the chapter follows the video
     if (!frame || e.source !== frame.contentWindow) return;
-    try { const t = JSON.parse(e.data).info.currentTime; if (t > 0) { let i = 0; P.at.forEach((a, q) => { if (t >= a) i = q; }); if (i !== cur) mark(i); } } catch { /* other messages */ }
+    let d; try { d = JSON.parse(e.data); } catch { return; }
+    if (!ready) { ready = true; if (want != null) start(); }
+    const f = d.info || {}, t = f.currentTime; if (f.playerState != null) state = f.playerState;
+    if (!(t > 0) || want == null) return;
+    if (!live) { // hidden: wait for the picture at the chosen time; already shown: any real playback counts
+      if (frame.classList.contains('live') ? state !== 1 : t < want + .15 || t > want + 60) return;
+      live = true; timers.forEach(clearTimeout); show(); btn.remove();
+    }
+    if (Date.now() < hold && Math.abs(t - want) > 5) return; // still on its way to the chapter
+    let i = 0; P.at.forEach((a, q) => { if (t >= a) i = q; }); if (i !== cur) mark(i);
   });
+  if (id) setTimeout(() => (window.requestIdleCallback || setTimeout)(prepare), 4000); // early enough for that check to be over when somebody gets here
+  if (id) new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); prepare(); } }, { root: col.closest('#ud'), rootMargin: '120% 0px' }).observe(scr);
   AREAS.forEach(([z, n, t], i) => {
     const s = $('button', '', `<b>${z}</b>`, bar); s.style.flexGrow = end(i) - P.at[i]; s.setAttribute('aria-label', `${n}, ${mmss(P.at[i])}`);
     const c = $('button', '', `<span class="h"><i class="zl">${z}</i><em>${mmss(P.at[i])}</em></span><b>${n}</b><small>${t}</small>`, list);
@@ -114,7 +147,8 @@ export const DCSS = String.raw`
 #ud .dr .gm{padding:6px 0}#ud .dr .gm b{display:block;font:800 clamp(15.500px,1.050vw,18px)/1.200 Figtree;margin-bottom:4px}#ud .dr .gm span{font:500 clamp(14.500px,.980vw,17px)/1.350 Figtree;color:var(--ink2);display:block}
 #ud .dcr{position:relative;left:calc(var(--side) / 2 - 20px);max-width:820px;margin:18px auto 0;text-align:center;font:500 12.500px/1.500 Figtree;color:var(--mute)}
 #ud .fplay{width:min(100%,calc((100vh - 250px) * 16 / 9));margin:0 auto}
-#ud .fplay .screen{border-radius:10px}#ud .fplay .screen img{opacity:0;transition:opacity .5s}#ud .fplay .screen img.on{opacity:1}#ud .fplay iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#111}
+#ud .fplay .screen{border-radius:10px}#ud .fplay .screen img{opacity:0;transition:opacity .5s}#ud .fplay .screen img.on{opacity:1}#ud .fplay iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#111;opacity:0;pointer-events:none;transition:opacity .4s}#ud .fplay iframe.live{opacity:1;pointer-events:auto}
+#ud .fplay .bigplay{z-index:2}#ud .fplay .bigplay.wait{cursor:default}#ud .fplay .bigplay.low{top:80%}#ud .fplay .bigplay.wait:before{content:"";width:14px;height:14px;border:3px solid #16151433;border-top-color:#C4362C;border-radius:50%;animation:udspin .9s linear infinite}@keyframes udspin{to{transform:rotate(360deg)}}
 #ud .fsoon{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:18px 30px;border-radius:60px;background:#F4F2EE;font:800 14px/1 Figtree;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;box-shadow:0 10px 30px #0007}
 #ud .fbar{display:flex;gap:4px;margin-top:20px}#ud .fbar button{flex:1 1 0;min-width:0;height:34px;border-radius:6px;background:#D8D2C7;color:#161514;font:800 14px/1 Figtree;transition:background .25s,color .25s}#ud .fbar button.hv,#ud .fbar button.on{background:#C4362C;color:#fff}
 #ud .flist{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:12px}
