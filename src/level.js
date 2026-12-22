@@ -297,11 +297,11 @@ export function buildFlow(col) {
   const scr = $('div', 'fscr', null, view), v = document.createElement('video'); Object.assign(v, { muted: true, playsInline: true, preload: 'none' }); v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.dataset.auto = 0; scr.appendChild(v);
   const tx = $('div', 'ftx', null, view), nav = $('div', 'fnav', null, view);
   const prev = $('button', null, '← Before', nav), next = $('button', null, 'Next →', nav);
-  let sel = null, t0 = 0, t1 = 1e9, hole = null, file = '', seen = false;
+  let sel = null, t0 = 0, t1 = 1e9, hole = null, file = '', seen = false, stale = false;
   const used = () => { top.querySelector('.cta').classList.add('done'); };
   const play = () => { if (seen) v.play().catch(() => {}); };
   function load() {
-    if (!seen || !sel) return;
+    if (!seen || !sel) { stale = true; return; } stale = false;
     const zone = ZONES.find((q) => q.id === sel.z), [i, t] = clipAt(zone.vids, t0at), f = FILE[zone.vids[i]]; t0 = t; range(sel);
     if (f !== file) { file = f; v.poster = url(`clips/${f}.jpg`); v.src = url(`clips/${f}.mp4`); v.preload = 'auto'; v.addEventListener('loadedmetadata', () => { v.currentTime = t0; }, { once: true }); } else v.currentTime = t0;
     play();
@@ -336,7 +336,7 @@ export function buildFlow(col) {
   const step = (n) => { used(); const o = all[all.indexOf(sel) + n]; show(o, o.t); };
   prev.onclick = () => step(-1); next.onclick = () => step(1);
   show(all[0], all[0].t);
-  new IntersectionObserver(([e]) => { const first = !seen && !file; seen = e.isIntersecting; if (!seen) v.pause(); else if (first) load(); else play(); }, { threshold: .1 }).observe(scr);
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (!seen) v.pause(); else if (stale) load(); else play(); }, { threshold: .1 }).observe(scr);
 
   function layout() {
     const W = stage.clientWidth, N = 4, pad = 20; if (!W) return;
